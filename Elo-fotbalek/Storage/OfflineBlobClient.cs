@@ -61,9 +61,15 @@
             return Task.FromResult(JsonConvert.DeserializeObject<List<MyUser>>(playersJson));
         }
 
-        public Task RemoveMatch(Match match)
+        public async Task RemoveMatch(Match match)
         {
-            throw new NotImplementedException();
+            var matches = await this.GetMatches();
+            var index = matches.FindLastIndex(m => m.Date == match.Date && m.Score == match.Score);
+            if (index >= 0)
+            {
+                matches.RemoveAt(index);
+            }
+            File.WriteAllText(this.FolderPath + this.options.Value.MatchesBlobName, JsonConvert.SerializeObject(matches));
         }
 
         public async Task RemovePlayer(Player player)

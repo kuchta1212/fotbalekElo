@@ -8,6 +8,7 @@ import type {
   PlayerDetailResponse,
   PlayersListResponse,
   MatchesListResponse,
+  LastMatchResponse,
   DoodleUpcomingResponse,
   DoodleDetailResponse,
   UpdateAvailabilityRequest,
@@ -46,6 +47,7 @@ export const matchesService = {
     if (month !== undefined) params.month = String(month);
     return get<MatchesListResponse>(`/api/matches${buildQueryString(params)}`);
   },
+  getLast: () => get<LastMatchResponse>('/api/matches/last'),
   getPlayersForMatch: () => get<MatchPlayersResponse>('/api/matches/players'),
 };
 
@@ -91,8 +93,8 @@ addPlayer: (request: AddPlayerRequest, auth: { username: string; password: strin
       ...auth,
     } as FetchOptions),
 
-  deleteLastMatch: (auth: { username: string; password: string }) =>
-    del<DeleteLastMatchResponse>('/api/matches/last', {
+  deleteLastMatch: (auth: { username: string; password: string }, expectedId?: string) =>
+    del<DeleteLastMatchResponse>(`/api/matches/last${buildQueryString({ expectedId })}`, {
       useBasicAuth: true,
       ...auth,
     } as FetchOptions),

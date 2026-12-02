@@ -98,7 +98,11 @@ namespace Elo_fotbalek.Storage
             var blobName = this.options.Value.MatchesBlobName;
             var blob = await this.GetBlobClient(blobName);
 
-            matches.RemoveAll(m => m.Date == match.Date && m.Score == match.Score);
+            var index = matches.FindLastIndex(m => m.Date == match.Date && m.Score == match.Score);
+            if (index >= 0)
+            {
+                matches.RemoveAt(index);
+            }
 
             var json = JsonConvert.SerializeObject(matches);
             await blob.UploadAsync(new BinaryData(json), overwrite: true);

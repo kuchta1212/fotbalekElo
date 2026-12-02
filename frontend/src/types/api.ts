@@ -46,9 +46,14 @@ export interface MatchDto {
   score: string;
   season: string;
   isSmallMatch: boolean;
+  isLastAdded: boolean;
   winner: MatchTeamDto;
   loser: MatchTeamDto;
   jirkaLunak: string | null;
+}
+
+export interface LastMatchResponse {
+  match: MatchDto | null;
 }
 
 export interface MatchesListResponse {

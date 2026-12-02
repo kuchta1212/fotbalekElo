@@ -55,6 +55,7 @@ namespace Elo_fotbalek.Controllers.Api
                     });
                 }
 
+                var lastAdded = GetLastAddedMatch(allMatches);
                 var ordered = allMatches.OrderByDescending(m => m.Date).ToList();
 
                 int targetYear;
@@ -80,35 +81,9 @@ namespace Elo_fotbalek.Controllers.Api
                     m.Date.Year < targetYear ||
                     (m.Date.Year == targetYear && m.Date.Month < targetMonth));
 
-                var matchDtos = monthMatches.Select(m => new
-                {
-                    id = $"{m.Date:yyyy-MM-dd}_{m.Score}",
-                    date = m.Date,
-                    score = m.Score,
-                    season = m.Season.ToString(),
-                    isSmallMatch = m.Weight == 10,
-                    winner = new
-                    {
-                        teamElo = m.Winner.TeamElo,
-                        players = m.Winner.Players.Select(wp => new
-                        {
-                            id = wp.Id.ToString(),
-                            name = wp.Name,
-                            elo = wp.Elo
-                        }).ToList()
-                    },
-                    loser = new
-                    {
-                        teamElo = m.Looser.TeamElo,
-                        players = m.Looser.Players.Select(lp => new
-                        {
-                            id = lp.Id.ToString(),
-                            name = lp.Name,
-                            elo = lp.Elo
-                        }).ToList()
-                    },
-                    jirkaLunak = !string.IsNullOrEmpty(m.Hero) ? m.Hero : null
-                }).ToList();
+                var matchDtos = monthMatches
+                    .Select(m => ToMatchDto(m, ReferenceEquals(m, lastAdded)))
+                    .ToList();
 
                 return Ok(new
                 {
@@ -121,6 +96,22 @@ namespace Elo_fotbalek.Controllers.Api
             catch (Exception ex)
             {
                 return ServerError($"Failed to get matches: {ex.Message}");
+            }
+        }
+
+        [HttpGet("last")]
+        public async Task<IActionResult> GetLastMatch()
+        {
+            try
+            {
+                var matches = await this.blobClient.GetMatches();
+                var lastAdded = GetLastAddedMatch(matches);
+
+                return Ok(new { match = lastAdded == null ? null : ToMatchDto(lastAdded, true) });
+            }
+            catch (Exception ex)
+            {
+                return ServerError($"Failed to get last match: {ex.Message}");
             }
         }
 
@@ -225,7 +216,7 @@ namespace Elo_fotbalek.Controllers.Api
 
         [HttpDelete("last")]
         [Authorize(policy: "MyPolicy")]
-        public async Task<IActionResult> DeleteLastMatch()
+        public async Task<IActionResult> DeleteLastMatch([FromQuery] string? expectedId = null)
         {
             try
             {
@@ -235,7 +226,15 @@ namespace Elo_fotbalek.Controllers.Api
                     return BadRequest("No matches to delete");
                 }
 
-                var lastMatch = matches.OrderByDescending(m => m.Date).First();
+                // Matches are appended to storage, so the last element is the most recently added
+                // match — the only one whose ELO changes can be safely reversed.
+                var lastMatch = matches[matches.Count - 1];
+
+                if (!string.IsNullOrEmpty(expectedId) && GetMatchId(lastMatch) != expectedId)
+                {
+                    return BadRequest("Naposledy přidaný zápas se mezitím změnil. Obnovte stránku a zkuste to znovu.");
+                }
+
                 var eloResult = this.eloCalculator.CalculateFifaElo(lastMatch);
 
                 await this.ReversePlayersElo(eloResult, lastMatch);
@@ -254,6 +253,47 @@ namespace Elo_fotbalek.Controllers.Api
             {
                 return ServerError($"Failed to delete last match: {ex.Message}");
             }
+        }
+
+        private static Match? GetLastAddedMatch(List<Match> matches)
+        {
+            return matches == null || matches.Count == 0 ? null : matches[matches.Count - 1];
+        }
+
+        private static string GetMatchId(Match m) => $"{m.Date:yyyy-MM-dd}_{m.Score}";
+
+        private static object ToMatchDto(Match m, bool isLastAdded)
+        {
+            return new
+            {
+                id = GetMatchId(m),
+                date = m.Date,
+                score = m.Score,
+                season = m.Season.ToString(),
+                isSmallMatch = m.Weight == 10,
+                isLastAdded,
+                winner = new
+                {
+                    teamElo = m.Winner.TeamElo,
+                    players = m.Winner.Players.Select(wp => new
+                    {
+                        id = wp.Id.ToString(),
+                        name = wp.Name,
+                        elo = wp.Elo
+                    }).ToList()
+                },
+                loser = new
+                {
+                    teamElo = m.Looser.TeamElo,
+                    players = m.Looser.Players.Select(lp => new
+                    {
+                        id = lp.Id.ToString(),
+                        name = lp.Name,
+                        elo = lp.Elo
+                    }).ToList()
+                },
+                jirkaLunak = !string.IsNullOrEmpty(m.Hero) ? m.Hero : null
+            };
         }
 
         private async Task ReversePlayersElo(FifaEloResult eloResult, Match match)
@@ -328,10 +368,12 @@ namespace Elo_fotbalek.Controllers.Api
         {
             if (player.Trend?.Data == null || player.Trend.Data.Count == 0) return;
 
-            // Find the trend entry matching the match date (within 10 min window for collision offsets)
+            // Find the trend entry matching the match date (within 10 min window for collision offsets).
+            // Colliding entries are shifted forward by a minute, so the latest key belongs to the
+            // most recently added match on that date.
             var matchingKey = player.Trend.Data.Keys
                 .Where(k => Math.Abs((k - matchDate).TotalMinutes) <= 10)
-                .OrderBy(k => Math.Abs((k - matchDate).TotalMinutes))
+                .OrderByDescending(k => k)
                 .FirstOrDefault();
 
             if (matchingKey != default)

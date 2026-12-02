@@ -259,5 +259,56 @@ namespace Tests
 
             mockBlobClient.Verify(x => x.RemoveMatch(match), Times.Once());
         }
+
+        [Test]
+        public async Task DeleteLastMatch_DeletesLastAddedMatch_EvenWhenOlderDated()
+        {
+            var laterDatedMatch = CreateTestMatch(date: new DateTime(2024, 6, 20));
+            var lastAddedMatch = CreateTestMatch(date: new DateTime(2024, 6, 10));
+            var eloResult = new FifaEloResult { WinnerPointChange = 10, LooserPointChange = -10 };
+            var players = CreatePlayersFromMatch(lastAddedMatch);
+            SetupMocks(lastAddedMatch, eloResult, players);
+            mockBlobClient.Setup(x => x.GetMatches()).ReturnsAsync(new List<Match> { laterDatedMatch, lastAddedMatch });
+
+            var result = await controller.DeleteLastMatch();
+
+            Assert.That(result, Is.InstanceOf<OkObjectResult>());
+            mockBlobClient.Verify(x => x.RemoveMatch(lastAddedMatch), Times.Once());
+            mockBlobClient.Verify(x => x.RemoveMatch(laterDatedMatch), Times.Never());
+        }
+
+        [Test]
+        public async Task DeleteLastMatch_ExpectedIdMismatch_ReturnsBadRequestWithoutChanges()
+        {
+            var match = CreateTestMatch(date: new DateTime(2024, 6, 10));
+            var eloResult = new FifaEloResult { WinnerPointChange = 10, LooserPointChange = -10 };
+            SetupMocks(match, eloResult, CreatePlayersFromMatch(match));
+
+            var result = await controller.DeleteLastMatch("2024-06-03_5:3");
+
+            Assert.That(result, Is.InstanceOf<BadRequestObjectResult>());
+            mockBlobClient.Verify(x => x.RemoveMatch(It.IsAny<Match>()), Times.Never());
+            mockBlobClient.Verify(x => x.UpdatePlayers(It.IsAny<List<Player>>()), Times.Never());
+        }
+
+        [Test]
+        public async Task DeleteLastMatch_SameDayMatches_RemovesTrendEntryOfLastAddedMatch()
+        {
+            var matchDate = new DateTime(2024, 6, 15);
+            var match = CreateTestMatch(date: matchDate);
+            var eloResult = new FifaEloResult { WinnerPointChange = 10, LooserPointChange = -10 };
+            var players = CreatePlayersFromMatch(match);
+            // Earlier match on the same day was a loss; the colliding entry of this win was shifted by a minute
+            players.First(p => p.Id == Player1Id).Trend.Data[matchDate] = -1;
+            players.First(p => p.Id == Player1Id).Trend.Data[matchDate.AddMinutes(1)] = 1;
+            SetupMocks(match, eloResult, players);
+
+            await controller.DeleteLastMatch();
+
+            mockBlobClient.Verify(x => x.UpdatePlayers(It.Is<List<Player>>(pl =>
+                pl.First(p => p.Id == Player1Id).Trend.Data.Count == 1 &&
+                pl.First(p => p.Id == Player1Id).Trend.Data[matchDate] == -1
+            )), Times.AtLeastOnce());
+        }
     }
 }

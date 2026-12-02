@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { matchesService, adminService, configService } from '@/services/apiService';
 import { Loading } from '@/components/ui/Loading';
 import { ErrorDisplay } from '@/components/ui/ErrorDisplay';
 import { Button } from '@/components/ui/Button';
-import type { MatchPlayerOptionDto, AddMatchRequest } from '@/types/api';
+import { DeleteLastMatchControl } from '@/components/DeleteLastMatchControl';
+import type { MatchPlayerOptionDto, AddMatchRequest, ApiResponse, LastMatchResponse } from '@/types/api';
 
 const EMPTY_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -23,6 +24,7 @@ interface PrefilledState {
 export function AddMatchPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const prefilled = location.state as PrefilledState | null;
 
   const [winnerScore, setWinnerScore] = useState(0);
@@ -36,7 +38,6 @@ export function AddMatchPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [initialized, setInitialized] = useState(!prefilled);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showScoreConfirm, setShowScoreConfirm] = useState(false);
 
   // Ensure prefilled IDs are applied after players load
@@ -61,11 +62,19 @@ export function AddMatchPage() {
 
   const config = (configResponse as any)?.data;
 
+  const { data: lastMatchResponse, isLoading: lastMatchLoading } = useQuery({
+    queryKey: ['last-match'],
+    queryFn: matchesService.getLast,
+  });
+
+  const lastMatch = (lastMatchResponse as unknown as ApiResponse<LastMatchResponse> | undefined)?.data?.match;
+
   const addMatchMutation = useMutation({
     mutationFn: (request: AddMatchRequest) =>
       adminService.addMatch(request, { username: 'admin', password }),
     onSuccess: (response: any) => {
       const data = response?.data || response;
+      queryClient.invalidateQueries();
       alert(`Zápas přidán! Skóre: ${data.score}\nZměna ELO vítězů: +${data.winnerEloChange}\nZměna ELO poražených: ${data.loserEloChange}`);
       navigate('/');
     },
@@ -75,25 +84,6 @@ export function AddMatchPage() {
       } else {
         setError(err.data?.error || err.message || 'Nepodařilo se přidat zápas');
       }
-    },
-  });
-
-  const deleteLastMatchMutation = useMutation({
-    mutationFn: () =>
-      adminService.deleteLastMatch({ username: 'admin', password }),
-    onSuccess: (response: any) => {
-      const data = response?.data || response;
-      alert(`Poslední zápas smazán! Skóre: ${data.deletedMatchScore}`);
-      setShowDeleteConfirm(false);
-      navigate('/');
-    },
-    onError: (err: any) => {
-      if (err.status === 401) {
-        setError('Neplatné heslo');
-      } else {
-        setError(err.data?.error || err.message || 'Nepodařilo se smazat zápas');
-      }
-      setShowDeleteConfirm(false);
     },
   });
 
@@ -398,41 +388,30 @@ export function AddMatchPage() {
       <div className="bg-white/90 backdrop-blur-md rounded-lg p-4 sm:p-6 shadow-lg border border-red-200">
         <h2 className="text-xl font-bold text-red-700 mb-2">Smazat poslední zápas</h2>
         <p className="text-sm text-gray-600 mb-4">
-          Smaže poslední přidaný zápas a vrátí všechny změny ELO, výher/proher a trendů.
+          Smaže naposledy přidaný zápas a vrátí všechny změny ELO, výher/proher a trendů.
         </p>
-        {!showDeleteConfirm ? (
-          <Button
-            type="button"
-            onClick={() => {
-              if (!password) {
-                setError('Zadejte admin heslo');
-                return;
-              }
-              setShowDeleteConfirm(true);
-            }}
-            className="bg-red-600 hover:bg-red-700"
-          >
-            Smazat poslední zápas
-          </Button>
+        {lastMatchLoading ? (
+          <p className="text-sm text-gray-500">Načítání...</p>
+        ) : lastMatch ? (
+          <>
+            <div className="mb-4 p-3 rounded-lg border border-gray-200 bg-gray-50 text-sm space-y-1">
+              <div className="font-bold text-gray-900">
+                {lastMatch.score} · {new Date(lastMatch.date).toLocaleDateString('cs-CZ')}
+                {lastMatch.isSmallMatch && ' · Malý zápas'}
+              </div>
+              <div>
+                <span className="font-medium text-green-700">Vítězové:</span>{' '}
+                {lastMatch.winner.players.map(p => p.name).join(', ')}
+              </div>
+              <div>
+                <span className="font-medium text-red-700">Poražení:</span>{' '}
+                {lastMatch.loser.players.map(p => p.name).join(', ')}
+              </div>
+            </div>
+            <DeleteLastMatchControl matchId={lastMatch.id} />
+          </>
         ) : (
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-medium text-red-700">Opravdu smazat?</span>
-            <Button
-              type="button"
-              onClick={() => deleteLastMatchMutation.mutate()}
-              disabled={deleteLastMatchMutation.isPending}
-              className="bg-red-600 hover:bg-red-700"
-            >
-              {deleteLastMatchMutation.isPending ? 'Mažu...' : 'Ano, smazat'}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => setShowDeleteConfirm(false)}
-              className="bg-gray-500 hover:bg-gray-600"
-            >
-              Zrušit
-            </Button>
-          </div>
+          <p className="text-sm text-gray-500">Žádný zápas ke smazání.</p>
         )}
       </div>
     </div>

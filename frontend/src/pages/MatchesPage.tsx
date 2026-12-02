@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Loading } from '@/components/ui/Loading';
 import { ErrorDisplay } from '@/components/ui/ErrorDisplay';
 import { Button } from '@/components/ui/Button';
+import { DeleteLastMatchControl } from '@/components/DeleteLastMatchControl';
 import type { MatchDto } from '@/types/api';
 
 const CZECH_MONTHS = [
@@ -147,6 +148,15 @@ function MatchCard({ match, isSeasoningSupported }: { match: MatchDto; isSeasoni
       {match.jirkaLunak && (
         <div className="mt-2 pt-2 border-t text-sm text-muted-foreground">
           <span className="font-medium">Jirka Luňák:</span> {match.jirkaLunak}
+        </div>
+      )}
+
+      {match.isLastAdded && (
+        <div className="mt-3 pt-3 border-t border-red-200">
+          <div className="text-xs text-muted-foreground mb-2">
+            Naposledy přidaný zápas — lze smazat (pouze admin).
+          </div>
+          <DeleteLastMatchControl matchId={match.id} />
         </div>
       )}
     </div>
